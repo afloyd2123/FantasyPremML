@@ -1,250 +1,76 @@
-import pandas as pd
+from pathlib import Path
+from typing import Optional
+
 import numpy as np
-import os
-
-base_dir = "C:/Users/afloy/OneDrive/Desktop/Data Science/Fantasy Prem/Fantasy Prem 2023/"
-###################Please Read Below############################
-#Initializing Last Seasons Model: Load datasets 
-teams_path = os.path.join(base_dir, "Fantasy-Premier-League/data/2022-23/teams.csv")
-fixtures_path = os.path.join(base_dir, "Fantasy-Premier-League/data/2022-23/fixtures.csv")
-gws_path = os.path.join(base_dir, "Fantasy-Premier-League/data/2022-23/gws/merged_gw.csv")
-players_path = os.path.join(base_dir, 'data_preprocessing.csv')
-
-# #Initializing This Season's Model: Load Datasets
-# teams_path = os.path.join(base_dir, "Fantasy-Premier-League/data/2023-24/teams.csv")
-# fixtures_path = os.path.join(base_dir, "Fantasy-Premier-League/data/2023-24/fixtures.csv")
-# gws_path = os.path.join(base_dir, "Fantasy-Premier-League/data/2023-24/gws/merged_gw.csv")
-# players_path = os.path.join(base_dir, 'data_preprocessing.csv')
-
-
-teams = pd.read_csv(teams_path)
-fixtures = pd.read_csv(fixtures_path)
-gws = pd.read_csv(gws_path)
-players = pd.read_csv(players_path)
-
-# if __name__ == "__main__":
-#     # Load necessary datasets
-#     player_data = pd.read_csv("C:/Users/afloy/OneDrive/Desktop/Data Science/Fantasy Prem/Fantasy Prem 2023/current_data/cleaned_players.csv")
-#     teams_data = pd.read_csv("C:/Users/afloy/OneDrive/Desktop/Data Science/Fantasy Prem/Fantasy Prem 2023/current_data/teams.csv")
-#     gws_data = pd.read_csv("C:/Users/afloy/OneDrive/Desktop/Data Science/Fantasy Prem/Fantasy Prem 2023/current_data/merged_gw.csv")
-    
-# Fill missing values
-players.fillna(0, inplace=True)
-teams.fillna(0, inplace=True)
-gws.fillna(0, inplace=True)
-
-# Concatenate the names
-# players['name'] = players['first_name'] + ' ' + players['second_name']
-
-# Identify duplicate names
-duplicate_names = players['name'].value_counts()
-duplicate_names = duplicate_names[duplicate_names > 1].index.tolist()
-
-# Drop rows with duplicate names
-players = players[~players['name'].isin(duplicate_names)]
-
-
-def generate_features(players, teams, gws):
-    """
-    Generate features for the dataset.
-    """
-
-    # # Generate features
-    # enhanced_player_data = generate_features(players, teams, gws)
-    # # Save the enhanced data for further processing
-    # enhanced_player_data.to_csv("C:/Users/afloy/OneDrive/Desktop/Data Science/Fantasy Prem/Fantasy Prem 2023/", index=False)
-
-    # Map team names to team IDs
-    team_map = teams.set_index('id').name.to_dict()
-    gws['team_name'] = gws['team'].map(team_map)
-
-    # Create a mapping for home and away teams in fixtures
-    fixtures['home_team'] = fixtures['team_a'].map(team_map)
-    fixtures['away_team'] = fixtures['team_h'].map(team_map)
-
-    # Merge gws and fixtures on game week and team
-    gws = gws.merge(fixtures, left_on=['gw', 'team_name'], right_on=['gw', 'home_team'], how='left')
-
-    # If the player's team matches home_team after merging, then they played at home; otherwise, they played away
-    gws['match_location'] = np.where(gws['team_name'] == gws['home_team'], 'home', 'away')
-
-    # Convert match_location to a binary flag for ease of use in modeling
-    gws['home'] = (gws['match_location'] == 'home').astype(int)
-
-    return gws
-
-# # Drop unnecessary columns
-# gws.drop(columns=['team_name'], inplace=True)
-
-####################### remove form column
-gws['form']=0
-
-
-# Calculate rolling average for total points, form, and value over the last 5 game weeks
-gws['rolling_avg_points'] = gws.groupby('name')['total_points'].transform(lambda x: x.rolling(5, 1).mean())
-
-if 'form' in gws.columns:
-    gws['rolling_avg_form'] = gws.groupby('name')['form'].transform(lambda x: x.rolling(5, 1).mean())
-
-gws['rolling_avg_value'] = gws.groupby('name')['value'].transform(lambda x: x.rolling(5, 1).mean())
-
-# Assuming you have already created the 'full_name' column in both DataFrames as discussed
-
-# Merge gws and players on full_name to get element_type
-gws = pd.merge(gws, players[['name', 'element_type']], left_on='name', right_on='name', how='left')
-
-# # Rename the element_type column to position
-# gws.rename(columns={'element_type': 'position'}, inplace=True)
-
-
-def home_away_factor(gws_data, fixtures):
-    # Merge gws_data and fixtures on game week and team to get match location
-    gws_data = gws_data.merge(fixtures, left_on=['gw', 'team'], right_on=['gw', 'team_h'], how='left')
-    
-    # If the merge on team_h was successful, it means the match was at home. Else, it was away.
-    gws_data['home_away'] = gws_data['team_h'].apply(lambda x: 1 if pd.notnull(x) else 0)
-    
-    return gws_data
-
-
-# def add_ict_index(players, gws_data):
-#     # Logic to add ICT index for each player
-#     pass
-
-def valuation_change_trend(players, gws_data):
-    # Calculate the valuation change for each game week
-    gws_data['valuation_change'] = gws_data.groupby('name')['value'].diff().fillna(0)
-    
-    # Compute the valuation change trend over the last 5 game weeks
-    gws_data['valuation_trend_last_5'] = gws_data.groupby('name')['valuation_change'].transform(lambda x: x.rolling(5, 1).sum())
-    
-    return gws_data
-
-
 import pandas as pd
 
-def calculate_team_avg_points(data, is_home):
+from data_preprocessing import preprocess_data
+
+DEFAULT_SEASON = "2022-23"
+
+
+def load_feature_sources(season: str = DEFAULT_SEASON, base_path: Optional[Path] = None):
+    processed_history, teams, player_lookup, fixtures = preprocess_data(
+        season=season, base_path=base_path
+    )
+    return processed_history, teams, fixtures, player_lookup
+
+
+def generate_features(
+    season: str = DEFAULT_SEASON,
+    base_path: Optional[Path] = None,
+    save_path: Optional[Path] = None,
+) -> pd.DataFrame:
     """
-    Calculate average points scored by a team at home/away.
+    Build a feature table keyed on stable identifiers (player_id, team ids).
+
+    The function aligns player history with fixture metadata using numeric
+    ids so joins remain stable across files.
     """
-    if is_home:
-        team_points = data.groupby('team')['total_points'].mean().reset_index()
-        team_points.columns = ['team', 'avg_home_points']
-    else:
-        team_points = data.groupby('opponent_team')['total_points'].mean().reset_index()
-        team_points.columns = ['team', 'avg_away_points']
 
-    return team_points
+    history, teams, fixtures, player_lookup = load_feature_sources(
+        season=season, base_path=base_path
+    )
 
-def calculate_team_form(data, team_id, recent_games=5):
-    """
-    Calculate the form of a team based on recent performances.
-    """
-    team_data = data[data['team'] == team_id]
-    team_data = team_data.sort_values(by='round', ascending=False).head(recent_games)
-    total_points = team_data['total_points'].sum()
-    avg_points_last_5 = total_points / recent_games
-    return avg_points_last_5
+    team_lookup = teams.set_index("id")["name"].to_dict()
+    history["team_name"] = history["team"].map(team_lookup)
+    history["opponent_team_name"] = history["opponent_team"].map(team_lookup)
 
-def calculate_player_form(data, name, recent_games=3):
-    """
-    Calculate the average performance of a player over the last few matches.
-    """
-    players = data[data['name'] == name]
-    players = players.sort_values(by='round', ascending=False).head(recent_games)
-    total_points = players['total_points'].sum()
-    avg_points_last_3 = total_points / recent_games
-    return avg_points_last_3
+    # Add basic home/away information from the fixtures table using ids
+    fixture_cols = ["gw", "team_h", "team_a", "kickoff_time"]
+    fixture_slice = fixtures[fixture_cols].rename(columns={"event": "gw"}, errors="ignore")
 
-# Placeholder for Injury Status
-def is_player_injured(player_name, user_team_file="user_team.xlsx"):
-    df = pd.read_excel(user_team_file)
-    player_data = df[df['name'] == player_name]
-    if player_data.empty:
-        return "Player not found in user team"
-    injury_status = "Injured" if player_data['Injury Status'].iloc[0] == 1 else "Not Injured"
-    injury_notes = player_data['Injury Notes'].iloc[0]
-    return injury_status, injury_notes
+    home_merge = history.merge(
+        fixture_slice,
+        left_on=["round", "team"],
+        right_on=["gw", "team_h"],
+        how="left",
+        suffixes=("", "_home"),
+    )
+    away_merge = history.merge(
+        fixture_slice,
+        left_on=["round", "team"],
+        right_on=["gw", "team_a"],
+        how="left",
+        suffixes=("", "_away"),
+    )
 
+    history["is_home"] = np.where(home_merge["team_h"].notna(), 1, 0)
+    history["kickoff_time"] = home_merge["kickoff_time"].combine_first(away_merge["kickoff_time"])
 
-# More feature functions can be added...
+    # Attach player metadata using numeric ids to avoid name collisions
+    player_name_map = player_lookup.set_index("player_id")["full_name"].to_dict()
+    history["name"] = history["player_id"].map(player_name_map)
 
+    # Rolling features already computed during preprocessing; ensure clean ordering
+    history.sort_values(["player_id", "round"], inplace=True)
 
-    # Team average points
-    home_points = calculate_team_avg_points(data, True)
-    away_points = calculate_team_avg_points(data, False)
-    data = data.merge(home_points, on='team', how='left')
-    data = data.merge(away_points, on='opponent_team', how='left')
+    if save_path:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        history.to_csv(save_path, index=False)
 
-    # Team form
-    data['team_form'] = data.apply(lambda x: calculate_team_form(data, x['team']), axis=1)
-    data['opponent_team_form'] = data.apply(lambda x: calculate_team_form(data, x['opponent_team']), axis=1)
-
-    # Player form
-    data['player_form'] = data.apply(lambda x: calculate_player_form(data, x['name']), axis=1)
-
-    # Injury status
-    data['is_injured'] = data.apply(lambda x: is_player_injured(x['name']), axis=1)
-
-    # Other features...
-    
-    return data
-
-# Sample usage:
-# df = pd.read_csv("your_data_file.csv")
-# enhanced_df = generate_features(df)
+    return history
 
 
-# def generate_features(player_data, teams_data, gws_data):
-#     player_data = calculate_form(player_data, gws_data)
-#     player_data = calculate_team_strength(teams_data, gws_data)
-#     player_data = calculate_opponent_strength(teams_data, gws_data)
-#     player_data = home_away_factor(gws_data)
-#     player_data = add_ict_index(player_data, gws_data)
-#     player_data = valuation_change_trend(player_data, gws_data)
-#     return player_data
-
-
-# Encode categorical features
-players = pd.get_dummies(players, columns=['element_type'])
-# fixture = pd.get_dummies(fixtures, columns=['team_h_difficulty', 'team_a_difficulty'])
-
-# 1. Player's performance metrics relative to team average
-team_avg = gws.groupby('team')['total_points'].mean().reset_index()
-team_avg.columns = ['team', 'team_avg_points']
-gws = gws.merge(team_avg, on='team', how='left')
-gws['relative_performance'] = gws['total_points'] - gws['team_avg_points']
-
-# 2. Player's form - average points in the last 3 games
-gws['form_last_3'] = gws.groupby('name')['total_points'].rolling(window=3).mean().reset_index(0, drop=True)
-
-# 3. Team's form - average points in the last 3 games
-team_form_last_3 = gws.groupby(['team', 'round'])['total_points'].sum().rolling(window=3).mean().reset_index()
-team_form_last_3.columns = ['team', 'round', 'team_form_last_3']
-gws = gws.merge(team_form_last_3, on=['team', 'round'], how='left')
-
-# 4. Opponent's strength - use 'team_h_difficulty' and 'team_a_difficulty' from teams dataset
-# Assuming 'opponent_team' in gws corresponds to 'id' in teams
-gws = gws.merge(fixtures[['id', 'team_h_difficulty', 'team_a_difficulty']], left_on='opponent_team', right_on='id', how='left')
-gws['opponent_strength'] = np.where(gws['was_home'], gws['team_a_difficulty'], gws['team_h_difficulty'])
-
-strength_columns = ['id', 'strength_overall_home', 'strength_overall_away', 
-                    'strength_attack_home', 'strength_attack_away', 
-                    'strength_defence_home', 'strength_defence_away']
-
-gws = gws.merge(teams[strength_columns], left_on='opponent_team', right_on='id', how='left')
-
-
-# Drop intermediate columns
-# gws.drop(columns=['team_avg_points', 'id', 'team_h_difficulty', 'team_a_difficulty'], inplace=True)
-columns_to_drop = ['team_avg_points', 'id', 'team_h_difficulty', 'team_a_difficulty']
-existing_columns = [col for col in columns_to_drop if col in gws.columns]
-gws.drop(columns=existing_columns, inplace=True)
-
-
-
-# Save the preprocessed data
-#gws.to_csv("C:\Users\afloy\OneDrive\Desktop\Data Science\Fantasy Prem\Fantasy Prem 2023/data_preprocessing.csv", index=False)
-gws.to_csv("C:\\Users\\afloy\\OneDrive\\Desktop\\Data Science\\Fantasy Prem\\Fantasy Prem 2023\\feature_engineering.csv", index=False)
-
-
+__all__ = ["generate_features", "load_feature_sources", "DEFAULT_SEASON"]

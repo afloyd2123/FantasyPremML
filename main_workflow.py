@@ -1,35 +1,34 @@
-import pandas as pd
-from fetch_current_data import fetch_latest_data
-from feature_engineering import preprocess_data
-from ICT_model import predict_ict_performance
-from opponent_modl import predict_opponent_difficulty
-from valuation_model2 import predict_valuation_changes
-from decision_framework import make_decisions, save_decisions
+from pathlib import Path
+from typing import Optional
 
-def run_workflow(current_gameweek):
-    # 1. Data Collection
-    fetch_latest_data()
+from feature_engineering import DEFAULT_SEASON, generate_features
+from fetch_data import fetch_latest_data
 
-    # 2. Data Preprocessing & Feature Engineering
-    player_data, fixtures_data = preprocess_data()
 
-    # 3. Model Predictions
-    ict_predictions = predict_ict_performance(player_data)
-    opponent_predictions = predict_opponent_difficulty(player_data, fixtures_data)
-    valuation_predictions = predict_valuation_changes(player_data)
+def run_workflow(current_gameweek: int, season: str = DEFAULT_SEASON, base_path: Optional[Path] = None):
+    """
+    Execute the data refresh + feature build pipeline.
 
-    # 4. Decision Making
-    decisions = make_decisions(ict_predictions, opponent_predictions, valuation_predictions, current_gameweek)
+    This step focuses on ensuring the upstream data is synced and the
+    player/fixture links are constructed using numeric ids so downstream
+    models can train against a consistent table.
+    """
 
-    # 5. Output & User Review
-    print("Recommended Decisions for Gameweek", current_gameweek)
-    print(decisions)  # This is a simple print, but we can expand this to a more detailed output or dashboard
+    repo_path = fetch_latest_data(base_path)
+    features = generate_features(season=season, base_path=base_path, save_path=Path("feature_engineering.csv"))
 
-    # 6. Save State & Progress
-    save_decisions(decisions, current_gameweek)
+    print(f"Synced data in {repo_path}")
+    print(f"Built feature table for season {season} with {len(features)} rows")
 
-    return decisions
+    return features
+
 
 if __name__ == "__main__":
-    current_gameweek = input("Enter the current gameweek: ")
-    run_workflow(current_gameweek)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run the Fantasy Premier League feature pipeline")
+    parser.add_argument("gameweek", type=int, help="Current gameweek (for logging only)")
+    parser.add_argument("--season", default=DEFAULT_SEASON, help="Season folder to use, e.g., 2022-23")
+    args = parser.parse_args()
+
+    run_workflow(args.gameweek, season=args.season)
